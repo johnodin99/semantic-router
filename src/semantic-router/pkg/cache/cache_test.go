@@ -1739,6 +1739,57 @@ func TestInMemoryLFUEvictionAfterExpiry(t *testing.T) {
 	require.Zero(t, c.optimizedLFU.buckets.Len())
 }
 
+func TestLFUEvictAcrossLiveSparseBuckets(t *testing.T) {
+	p := NewLFUPolicy()
+	for index, tc := range []struct {
+		name      string
+		frequency int
+	}{
+		{"hot", 2000},
+		{"cold", 1},
+		{"warm", 1500},
+	} {
+		p.OnInsert(index, tc.name)
+		for hits := 1; hits < tc.frequency; hits++ {
+			p.OnAccess(index, tc.name)
+		}
+	}
+	for _, want := range []int{1, 2, 0} {
+		if got := p.SelectVictim(nil); got != want {
+			t.Errorf("SelectVictim = %d, want %d", got, want)
+		}
+		require.Equal(t, want, p.Evict())
+	}
+	require.Equal(t, -1, p.Evict())
+}
+
+func TestInMemoryLFUDropsBucketsAfterHotEntryExpires(t *testing.T) {
+	c := NewInMemoryCache(InMemoryCacheOptions{
+		Enabled:           true,
+		EmbeddingProvider: storagetest.Vectors{Size: 8},
+		EvictionPolicy:    LFUEvictionPolicyType,
+	})
+	t.Cleanup(func() { require.NoError(t, c.Close()) })
+
+	ctx := context.Background()
+	require.NoError(t, c.AddEntry(ctx, "cold", "model", "cold query", nil, []byte("cold response"), -1))
+	require.NoError(t, c.AddEntry(ctx, "hot", "model", "popular query", nil, []byte("hot response"), 60))
+	for range 64 {
+		hit, err := c.LookupSimilarWithThreshold(ctx, "model", "popular query", 0.99)
+		require.NoError(t, err)
+		require.Equal(t, "hot", hit.RequestID)
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expirationHeap.UpdateExpiration("hot", time.Now().Add(-time.Second))
+	c.cleanupExpiredEntries()
+	require.Len(t, c.entries, 1)
+	require.Equal(t, "cold", c.entries[0].RequestID)
+	require.Equal(t, 1, c.optimizedLFU.buckets.Len())
+	require.Equal(t, 0, c.optimizedLFU.SelectVictim(nil))
+}
+
 // TestExpirationHeapOperations tests all ExpirationHeap operations
 func TestExpirationHeapOperations(t *testing.T) {
 	now := time.Now()
