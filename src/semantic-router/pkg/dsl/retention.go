@@ -31,7 +31,7 @@ func rawToRetentionDecl(r *rawRetentionDecl) *RetentionDecl {
 		if e == nil || e.Value == nil {
 			continue
 		}
-		switch e.Key {
+		switch unquoteIdent(e.Key) {
 		case "drop":
 			decl.Drop = boolEntry(e)
 		case "ttl_turns":
@@ -123,18 +123,19 @@ func retentionRawFieldDiagnostics(r *RetentionDecl, context string) []retentionF
 		if field == nil {
 			continue
 		}
-		want, ok := retentionFieldTypes[field.Key]
+		key := unquoteIdent(field.Key)
+		want, ok := retentionFieldTypes[key]
 		if !ok {
 			issues = append(issues, retentionFieldDiagnostic{
 				pos:     retentionFieldPosition(field, r.Pos),
-				message: fmt.Sprintf("%s: unknown field %q. Supported fields: drop, ttl_turns, keep_current_model, prefer_prefix_retention", context, field.Key),
+				message: fmt.Sprintf("%s: unknown field %q. Supported fields: drop, ttl_turns, keep_current_model, prefer_prefix_retention", context, key),
 			})
 			continue
 		}
 		if !retentionFieldHasType(field, want) {
 			issues = append(issues, retentionFieldDiagnostic{
 				pos:     retentionFieldPosition(field, r.Pos),
-				message: fmt.Sprintf("%s: field %q must be %s, got %s", context, field.Key, want, retentionFieldTypeName(field)),
+				message: fmt.Sprintf("%s: field %q must be %s, got %s", context, key, want, retentionFieldTypeName(field)),
 			})
 		}
 	}

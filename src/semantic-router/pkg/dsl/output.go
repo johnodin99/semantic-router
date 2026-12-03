@@ -23,7 +23,7 @@ func rawToOutputDecl(r *rawOutputDecl) *OutputDecl {
 		if e == nil || e.Value == nil {
 			continue
 		}
-		switch e.Key {
+		switch unquoteIdent(e.Key) {
 		case "kind":
 			if name, ok := outputName(e.Value); ok {
 				decl.Kind = []string{name}
@@ -75,7 +75,8 @@ func outputErrors(o *OutputDecl, context string) []outputFieldDiagnostic {
 			continue
 		}
 		at := retentionFieldPosition(field, o.Pos)
-		switch field.Key {
+		key := unquoteIdent(field.Key)
+		switch key {
 		case "kind":
 			if !outputKindWritten(field.Value) {
 				issues = append(issues, outputFieldDiagnostic{at, fmt.Sprintf("%s: field \"kind\" must be one of %s, or a list of them, got %s", context, strings.Join(config.OutputKindNames(), ", "), retentionFieldTypeName(field))})
@@ -85,7 +86,7 @@ func outputErrors(o *OutputDecl, context string) []outputFieldDiagnostic {
 				issues = append(issues, outputFieldDiagnostic{at, fmt.Sprintf("%s: field \"action\" must be one of %s, got %s", context, strings.Join(config.OutputActionNames(), ", "), retentionFieldTypeName(field))})
 			}
 		default:
-			issues = append(issues, outputFieldDiagnostic{at, fmt.Sprintf("%s: unknown field %q. Supported fields: kind, action", context, field.Key)})
+			issues = append(issues, outputFieldDiagnostic{at, fmt.Sprintf("%s: unknown field %q. Supported fields: kind, action", context, key)})
 		}
 	}
 	if len(issues) > 0 {

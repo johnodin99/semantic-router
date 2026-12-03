@@ -132,6 +132,7 @@ func TestRetentionRules(t *testing.T) {
 	}{
 		{name: "drop with ttl", block: "RETENTION { drop: true, ttl_turns: 3 }", wantLevel: DiagError, wantSub: "ROUTE r RETENTION: drop=true conflicts with ttl_turns=3"},
 		{name: "negative ttl", block: "RETENTION { ttl_turns: -1 }", wantLevel: DiagError, wantSub: "ttl_turns must be >= 0"},
+		{name: "quoted ttl", block: `RETENTION { "ttl_turns": -1 }`, wantLevel: DiagError, wantSub: "ttl_turns must be >= 0"},
 		{name: "unknown field", block: "RETENTION { mystery: true }", wantLevel: DiagError, wantSub: `unknown field "mystery"`},
 		{name: "drop as a string", block: `RETENTION { drop: "yes" }`, wantLevel: DiagError, wantSub: `field "drop" must be bool, got string`},
 		{name: "ttl as a string", block: `RETENTION { ttl_turns: "2" }`, wantLevel: DiagError, wantSub: `field "ttl_turns" must be int, got string`},

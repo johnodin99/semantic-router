@@ -305,7 +305,7 @@ type rawSignalRefExpr struct {
 // FieldEntry: key: value ,?
 type FieldEntry struct {
 	Pos   lexer.Position
-	Key   string `parser:"','? @Ident ':'"`
+	Key   string `parser:"','? @(Ident | String) ':'"`
 	Value *Val   `parser:"@@"`
 }
 

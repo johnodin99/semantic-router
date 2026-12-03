@@ -1,12 +1,59 @@
 package dsl
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
+
+func TestSystemOneCandidateNamesRoundTrip(t *testing.T) {
+	for _, tc := range []struct{ name, first, second string }{
+		{"tagged", "qwen3:32b", "llama3:8b"},
+		{"mixed", "org/model-v1.5", "org/model:latest"},
+		{"escaped", `model"one`, `model\two`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := fmt.Sprintf(`version: v0.5
+providers:
+  defaults: {model: %[1]q}
+  models:
+    - name: %[1]q
+      backend_refs: [{name: local, endpoint: "127.0.0.1:8000", protocol: http, weight: 1}]
+    - name: %[2]q
+      backend_refs: [{name: local, endpoint: "127.0.0.1:8001", protocol: http, weight: 1}]
+recipes:
+  - name: default
+    decisions:
+      - name: pick_local
+        modelRefs: [{model: %[1]q}, {model: %[2]q}]
+        algorithm:
+          type: systemone
+          systemone:
+            instructions: Which model should answer?
+            candidates: {%[1]q: reasoning, %[2]q: fast}
+`, tc.first, tc.second)
+			cfg, err := config.ParseYAMLBytes([]byte(source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			formatted, err := Decompile(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			compiled, errs := Compile(formatted)
+			if len(errs) > 0 {
+				t.Fatalf("compile errors: %v\n%s", errs, formatted)
+			}
+			want := map[string]string{tc.first: "reasoning", tc.second: "fast"}
+			if got := compiled.Decisions[0].Algorithm.SystemOne.Candidates; !reflect.DeepEqual(got, want) {
+				t.Fatalf("round-tripped candidates = %#v, want %#v", got, want)
+			}
+		})
+	}
+}
 
 // Every systemone rule field survives decompiling to the DSL and compiling
 // it again, and the DSL writes only the systemone signal and algorithm.

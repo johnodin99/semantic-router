@@ -54,7 +54,7 @@ func writePluginConfigMap(sb *strings.Builder, raw map[string]interface{}, inden
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		fmt.Fprintf(sb, "%s%s: %s\n", indent, key, formatPluginConfigValue(raw[key]))
+		fmt.Fprintf(sb, "%s%s: %s\n", indent, formatFieldKey(key), formatPluginConfigValue(raw[key]))
 	}
 }
 
@@ -175,7 +175,14 @@ func formatPluginConfigMap(values map[string]interface{}) string {
 	sort.Strings(keys)
 	parts := make([]string, len(keys))
 	for i, key := range keys {
-		parts[i] = fmt.Sprintf("%s: %s", key, formatPluginConfigValue(values[key]))
+		parts[i] = fmt.Sprintf("%s: %s", formatFieldKey(key), formatPluginConfigValue(values[key]))
 	}
 	return "{ " + strings.Join(parts, ", ") + " }"
+}
+
+func formatFieldKey(key string) string {
+	if bareIdentifier.MatchString(key) {
+		return key
+	}
+	return strconv.Quote(key)
 }
