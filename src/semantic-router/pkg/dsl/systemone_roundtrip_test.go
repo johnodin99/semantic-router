@@ -12,6 +12,8 @@ import (
 func TestSystemOneCandidateNamesRoundTrip(t *testing.T) {
 	for _, tc := range []struct{ name, first, second string }{
 		{"tagged", "qwen3:32b", "llama3:8b"},
+		{"digit-only tag", "qwen3:32", "llama"},
+		{"unicode", "模型", "llama"},
 		{"mixed", "org/model-v1.5", "org/model:latest"},
 		{"escaped", `model"one`, `model\two`},
 	} {

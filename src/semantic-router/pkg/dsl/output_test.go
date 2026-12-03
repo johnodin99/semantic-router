@@ -80,6 +80,7 @@ func TestOutputBlockErrors(t *testing.T) {
 		{`OUTPUT { kind: "picture" }`, `ROUTE r OUTPUT: kind "picture" is not one of text, image, audio, video`},
 		{`OUTPUT { "kind": "picture" }`, `ROUTE r OUTPUT: kind "picture" is not one of text, image, audio, video`},
 		{`OUTPUT { kinds: "image" }`, `ROUTE r OUTPUT: unknown field "kinds". Supported fields: kind, action`},
+		{`OUTPUT { "kinds": "image" }`, `ROUTE r OUTPUT: unknown field "kinds". Supported fields: kind, action`},
 		{`OUTPUT { kind: 3 }`, `ROUTE r OUTPUT: field "kind" must be one of text, image, audio, video, or a list of them, got int`},
 		{`OUTPUT { kind: "text" action: "edit" }`, "action edit edits an image or a video the request provides, and kind text has neither"},
 	} {
