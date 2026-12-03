@@ -9,6 +9,14 @@ import (
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
 )
 
+func TestWritePluginConfigMapQuotesFieldKey(t *testing.T) {
+	var out strings.Builder
+	writePluginConfigMap(&out, map[string]interface{}{"scope:read": "allow"}, "  ")
+	if got, want := out.String(), "  \"scope:read\": \"allow\"\n"; got != want {
+		t.Errorf("wrote plugin config %q, want %q", got, want)
+	}
+}
+
 func TestDecompileRoutingPreservesRawPluginConfigMaps(t *testing.T) {
 	cfg := mustParseRoutingPluginConfigTest(t, `
 version: v0.5

@@ -43,13 +43,27 @@ recipes:
 			if err != nil {
 				t.Fatal(err)
 			}
+			if tc.name == "mixed" {
+				for _, field := range []string{`org/model-v1.5: "reasoning"`, `"org/model:latest": "fast"`} {
+					if !strings.Contains(formatted, field) {
+						t.Errorf("missing candidate field %s:\n%s", field, formatted)
+					}
+				}
+			}
 			compiled, errs := Compile(formatted)
 			if len(errs) > 0 {
 				t.Fatalf("compile errors: %v\n%s", errs, formatted)
 			}
 			want := map[string]string{tc.first: "reasoning", tc.second: "fast"}
 			if got := compiled.Decisions[0].Algorithm.SystemOne.Candidates; !reflect.DeepEqual(got, want) {
-				t.Fatalf("round-tripped candidates = %#v, want %#v", got, want)
+				t.Errorf("round-tripped candidates = %#v, want %#v", got, want)
+			}
+			emitted, err := EmitYAMLFromConfig(compiled)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := config.ParseYAMLBytes(emitted); err != nil {
+				t.Fatalf("Router rejected the round-tripped candidates: %v", err)
 			}
 		})
 	}

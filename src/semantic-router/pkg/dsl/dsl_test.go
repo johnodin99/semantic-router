@@ -2003,6 +2003,24 @@ func TestParseNestedObjects(t *testing.T) {
 	}
 }
 
+func TestParseDuplicateQuotedFieldKey(t *testing.T) {
+	for _, tc := range []struct{ name, fields string }{
+		{"quoted last", `method: "first", "method": "last"`},
+		{"bare last", `"method": "first", method: "last"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prog, errs := Parse("SIGNAL keyword test { " + tc.fields + " }")
+			if len(errs) > 0 {
+				t.Fatalf("parse errors: %v", errs)
+			}
+			fields := prog.Signals[0].Fields
+			if len(fields) != 1 || fields["method"] != (StringValue{V: "last"}) {
+				t.Errorf("expected one method field with the last value, got %#v", fields)
+			}
+		})
+	}
+}
+
 func TestParseBareIdentAsValue(t *testing.T) {
 	// Bare identifiers should be accepted as string values
 	input := `SIGNAL keyword test { method: regex }`
