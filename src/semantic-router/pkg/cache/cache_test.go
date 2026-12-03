@@ -1722,6 +1722,7 @@ func TestInMemoryLFUEvictionAfterExpiry(t *testing.T) {
 		EmbeddingProvider: storagetest.Vectors{Size: 8},
 		EvictionPolicy:    LFUEvictionPolicyType,
 	})
+	t.Cleanup(func() { require.NoError(t, c.Close()) })
 	require.NoError(t, c.AddEntry(context.Background(), "cold", "model", "short-lived", nil, nil, 60))
 	require.NoError(t, c.AddEntry(context.Background(), "hot", "model", "popular", nil, nil, -1))
 	for range 1002 {
@@ -1755,9 +1756,7 @@ func TestLFUEvictAcrossLiveSparseBuckets(t *testing.T) {
 		}
 	}
 	for _, want := range []int{1, 2, 0} {
-		if got := p.SelectVictim(nil); got != want {
-			t.Errorf("SelectVictim = %d, want %d", got, want)
-		}
+		require.Equal(t, want, p.SelectVictim(nil))
 		require.Equal(t, want, p.Evict())
 	}
 	require.Equal(t, -1, p.Evict())
