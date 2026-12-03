@@ -2,6 +2,7 @@ package cache
 
 import (
 	"container/heap"
+	"container/list"
 	"sync"
 	"time"
 )
@@ -34,7 +35,7 @@ type dlNode struct {
 	requestID  string
 	prev       *dlNode
 	next       *dlNode
-	freq       int64
+	bucket     *list.Element
 }
 
 type dlList struct {
@@ -293,20 +294,22 @@ func (p *LRUPolicy) UpdateIndex(requestID string, oldIdx, newIdx int) {
 // LFU Policy - O(1) eviction
 // =====================================
 
+type lfuBucket struct {
+	freq int64
+	*dlList
+}
+
 type LFUPolicy struct {
-	mu         sync.RWMutex
-	nodeMap    map[string]*dlNode
-	indexMap   map[int]*dlNode
-	freqBucket map[int64]*dlList
-	minFreq    int64
+	mu       sync.RWMutex
+	nodeMap  map[string]*dlNode
+	indexMap map[int]*dlNode
+	buckets  list.List // nonempty *lfuBucket values, in ascending frequency order
 }
 
 func NewLFUPolicy() *LFUPolicy {
 	return &LFUPolicy{
-		nodeMap:    make(map[string]*dlNode),
-		indexMap:   make(map[int]*dlNode),
-		freqBucket: make(map[int64]*dlList),
-		minFreq:    0,
+		nodeMap:  make(map[string]*dlNode),
+		indexMap: make(map[int]*dlNode),
 	}
 }
 
@@ -318,26 +321,25 @@ func (p *LFUPolicy) OnAccess(entryIndex int, requestID string) {
 	if !ok {
 		return
 	}
-
-	oldFreq := node.freq
-	if bucket, ok := p.freqBucket[oldFreq]; ok {
-		bucket.remove(node)
-		if oldFreq == p.minFreq && bucket.isEmpty() {
-			p.minFreq++
-		}
-	}
-
-	node.freq++
-	if _, ok := p.freqBucket[node.freq]; !ok {
-		p.freqBucket[node.freq] = newDLList()
-	}
-	p.freqBucket[node.freq].addToFront(node)
-
 	if node.entryIndex != entryIndex {
 		delete(p.indexMap, node.entryIndex)
 		node.entryIndex = entryIndex
 		p.indexMap[entryIndex] = node
 	}
+
+	bucket := node.bucket.Value.(*lfuBucket)
+	next := node.bucket.Next()
+	if next == nil || next.Value.(*lfuBucket).freq != bucket.freq+1 {
+		if bucket.size == 1 {
+			bucket.freq++
+			return
+		}
+		next = p.buckets.InsertAfter(&lfuBucket{bucket.freq + 1, newDLList()}, node.bucket)
+	}
+
+	p.removeFromBucket(node)
+	node.bucket = next
+	next.Value.(*lfuBucket).addToFront(node)
 }
 
 func (p *LFUPolicy) OnInsert(entryIndex int, requestID string) {
@@ -345,21 +347,31 @@ func (p *LFUPolicy) OnInsert(entryIndex int, requestID string) {
 	defer p.mu.Unlock()
 
 	if oldNode, ok := p.nodeMap[requestID]; ok {
-		if bucket, ok := p.freqBucket[oldNode.freq]; ok {
-			bucket.remove(oldNode)
-		}
-		delete(p.indexMap, oldNode.entryIndex)
-		delete(p.nodeMap, requestID)
+		p.removeNode(oldNode)
 	}
 
-	node := &dlNode{entryIndex: entryIndex, requestID: requestID, freq: 1}
-	if _, ok := p.freqBucket[1]; !ok {
-		p.freqBucket[1] = newDLList()
+	first := p.buckets.Front()
+	if first == nil || first.Value.(*lfuBucket).freq != 1 {
+		first = p.buckets.PushFront(&lfuBucket{1, newDLList()})
 	}
-	p.freqBucket[1].addToFront(node)
+	node := &dlNode{entryIndex: entryIndex, requestID: requestID, bucket: first}
+	first.Value.(*lfuBucket).addToFront(node)
 	p.nodeMap[requestID] = node
 	p.indexMap[entryIndex] = node
-	p.minFreq = 1
+}
+
+func (p *LFUPolicy) removeFromBucket(node *dlNode) {
+	bucket := node.bucket.Value.(*lfuBucket)
+	bucket.remove(node)
+	if bucket.isEmpty() {
+		p.buckets.Remove(node.bucket)
+	}
+}
+
+func (p *LFUPolicy) removeNode(node *dlNode) {
+	p.removeFromBucket(node)
+	delete(p.nodeMap, node.requestID)
+	delete(p.indexMap, node.entryIndex)
 }
 
 func (p *LFUPolicy) OnRemove(entryIndex int, requestID string) {
@@ -367,11 +379,7 @@ func (p *LFUPolicy) OnRemove(entryIndex int, requestID string) {
 	defer p.mu.Unlock()
 
 	if node, ok := p.nodeMap[requestID]; ok {
-		if bucket, ok := p.freqBucket[node.freq]; ok {
-			bucket.remove(node)
-		}
-		delete(p.nodeMap, requestID)
-		delete(p.indexMap, node.entryIndex)
+		p.removeNode(node)
 	}
 }
 
@@ -379,59 +387,22 @@ func (p *LFUPolicy) SelectVictim(entries []CacheEntry) int {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
-	if p.freqBucket == nil {
-		return selectLeastFrequentlyUsed(entries)
+	if first := p.buckets.Front(); first != nil {
+		return first.Value.(*lfuBucket).tail.prev.entryIndex
 	}
-
-	bucket, ok := p.freqBucket[p.minFreq]
-	if !ok || bucket.isEmpty() {
-		found := false
-		for f := p.minFreq; f <= p.minFreq+1000; f++ {
-			if b, ok := p.freqBucket[f]; ok && !b.isEmpty() {
-				bucket = b
-				found = true
-				break
-			}
-		}
-		if !found || bucket == nil || bucket.isEmpty() {
-			return selectLeastFrequentlyUsed(entries)
-		}
-	}
-
-	node := bucket.tail.prev
-	if node == bucket.head {
-		return -1
-	}
-	return node.entryIndex
+	return selectLeastFrequentlyUsed(entries)
 }
 
 func (p *LFUPolicy) Evict() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	bucket, ok := p.freqBucket[p.minFreq]
-	if !ok || bucket.isEmpty() {
-		found := false
-		for f := p.minFreq; f <= p.minFreq+1000; f++ {
-			if b, ok := p.freqBucket[f]; ok && !b.isEmpty() {
-				bucket = b
-				p.minFreq = f
-				found = true
-				break
-			}
-		}
-		if !found || bucket == nil || bucket.isEmpty() {
-			return -1
-		}
-	}
-
-	node := bucket.removeLast()
-	if node == nil {
+	first := p.buckets.Front()
+	if first == nil {
 		return -1
 	}
-
-	delete(p.nodeMap, node.requestID)
-	delete(p.indexMap, node.entryIndex)
+	node := first.Value.(*lfuBucket).tail.prev
+	p.removeNode(node)
 	return node.entryIndex
 }
 

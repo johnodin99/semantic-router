@@ -1671,6 +1671,74 @@ func TestLFUPolicyOptimized(t *testing.T) {
 	policy.OnRemove(1, "req-1")
 }
 
+func TestLFUSparseFrequencies(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		accesses int
+	}{
+		{"adjacent", 1},
+		{"large gap", 1002},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := NewLFUPolicy()
+			p.OnInsert(0, "hot")
+			for range tc.accesses {
+				p.OnAccess(0, "hot")
+			}
+			require.Equal(t, 1, p.buckets.Len())
+			p.OnInsert(1, "cold")
+			p.OnRemove(1, "cold")
+			require.Equal(t, 0, p.SelectVictim(nil))
+			require.Equal(t, 0, p.Evict())
+			require.Zero(t, p.buckets.Len())
+			require.Equal(t, -1, p.Evict())
+		})
+	}
+}
+
+func TestLFUReinsertAndBreakTies(t *testing.T) {
+	p := NewLFUPolicy()
+	p.OnInsert(0, "first")
+	p.OnInsert(1, "second")
+	p.OnInsert(2, "third")
+	p.OnAccess(1, "second")
+	p.OnAccess(0, "first")
+	p.OnAccess(2, "third")
+	require.Equal(t, 1, p.buckets.Len())
+	require.Equal(t, 1, p.SelectVictim(nil)) // oldest promotion to frequency two
+
+	p.OnAccess(2, "third")
+	p.OnInsert(3, "third") // replaces the sole entry in frequency three
+	require.Equal(t, 2, p.buckets.Len())
+	require.Equal(t, 3, p.Evict())
+	require.Equal(t, 1, p.Evict())
+	require.Equal(t, 0, p.Evict())
+	require.Zero(t, p.buckets.Len())
+}
+
+func TestInMemoryLFUEvictionAfterExpiry(t *testing.T) {
+	c := NewInMemoryCache(InMemoryCacheOptions{
+		Enabled:           true,
+		EmbeddingProvider: storagetest.Vectors{Size: 8},
+		EvictionPolicy:    LFUEvictionPolicyType,
+	})
+	require.NoError(t, c.AddEntry(context.Background(), "cold", "model", "short-lived", nil, nil, 60))
+	require.NoError(t, c.AddEntry(context.Background(), "hot", "model", "popular", nil, nil, -1))
+	for range 1002 {
+		c.servedSemantic("hot")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expirationHeap.UpdateExpiration("cold", time.Now().Add(-time.Second))
+	c.cleanupExpiredEntries()
+	require.Len(t, c.entries, 1)
+	require.Equal(t, "hot", c.entries[0].RequestID)
+	require.Equal(t, 0, c.optimizedLFU.SelectVictim(nil)) // compaction moved the survivor
+	c.evictOne()
+	require.Empty(t, c.entries)
+	require.Zero(t, c.optimizedLFU.buckets.Len())
+}
+
 // TestExpirationHeapOperations tests all ExpirationHeap operations
 func TestExpirationHeapOperations(t *testing.T) {
 	now := time.Now()
